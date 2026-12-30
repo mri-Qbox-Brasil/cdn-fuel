@@ -233,13 +233,8 @@ end
 
 CreateThread(function()
 	for station_id = 1, #Config.GasStations, 1 do
-		Stations[station_id] = PolyZone:Create(Config.GasStations[station_id].zones, {
-			name = "CDN_FUEL_GAS_STATION_"..station_id,
-			minZ = Config.GasStations[station_id].minz,
-			maxZ = Config.GasStations[station_id].maxz,
-			debugPoly = Config.PolyDebug
-		})
-		Stations[station_id]:onPlayerInOut(function(isPointInside)
+		local station = Config.GasStations[station_id]
+		Stations[station_id] = CreateFuelZone(station.zones, station.minz, station.maxz, function(isPointInside)
 			if isPointInside then
 				inGasStation = true
 				CurrentLocation = station_id
@@ -2249,17 +2244,8 @@ AddEventHandler('onResourceStart', function(resource)
 			local minimumZ, maximumZ = currentLocation['PolyZone']['minmax']['min'], currentLocation['PolyZone']['minmax']['max']
 
 			-- Create Zone
-			AirSeaFuelZones[k].PolyZone = PolyZone:Create(AirSeaFuelZones[k].zoneCoords, {
-				name = GeneratedName,
-				minZ = minimumZ,
-				maxZ = maximumZ,
-				debugPoly = Config.PolyDebug
-			})
-
 			AirSeaFuelZones[k].name = GeneratedName
-
-			-- Setup onPlayerInOut Events for zone that is created.
-			AirSeaFuelZones[k].PolyZone:onPlayerInOut(function(isPointInside)
+			AirSeaFuelZones[k].zone = CreateFuelZone(AirSeaFuelZones[k].zoneCoords, minimumZ, maximumZ, function(isPointInside)
 				if isPointInside then
 					local canUseThisStation = false
 					if Config.AirAndWaterVehicleFueling['locations'][i]['whitelist']['enabled'] then
@@ -2412,17 +2398,8 @@ AddEventHandler("QBCore:Client:OnPlayerLoaded", function ()
 		local minimumZ, maximumZ = currentLocation['PolyZone']['minmax']['min'], currentLocation['PolyZone']['minmax']['max']
 
 		-- Create Zone
-		AirSeaFuelZones[k].PolyZone = PolyZone:Create(AirSeaFuelZones[k].zoneCoords, {
-			name = GeneratedName,
-			minZ = minimumZ,
-			maxZ = maximumZ,
-			debugPoly = Config.PolyDebug
-		})
-
 		AirSeaFuelZones[k].name = GeneratedName
-
-		-- Setup onPlayerInOut Events for zone that is created.
-		AirSeaFuelZones[k].PolyZone:onPlayerInOut(function(isPointInside)
+		AirSeaFuelZones[k].zone = CreateFuelZone(AirSeaFuelZones[k].zoneCoords, minimumZ, maximumZ, function(isPointInside)
 			if isPointInside then
 				local canUseThisStation = false
 				if Config.AirAndWaterVehicleFueling['locations'][i]['whitelist']['enabled'] then
@@ -2560,7 +2537,7 @@ end)
 
 AddEventHandler("QBCore:Client:OnPlayerUnload", function()
 	for i = 1, #AirSeaFuelZones, 1 do
-		AirSeaFuelZones[i].PolyZone:destroy()
+		AirSeaFuelZones[i].zone:remove()
 		if Config.FuelDebug then
 			print("Destroying Air Fuel PolyZone: "..AirSeaFuelZones[i].name)
 		end
@@ -2571,6 +2548,7 @@ AddEventHandler("QBCore:Client:OnPlayerUnload", function()
 			DeleteObject(AirSeaFuelZones[i].prop)
 		end
 	end
+	AirSeaFuelZones = {}
 end)
 
 AddEventHandler('onResourceStop', function(resource)

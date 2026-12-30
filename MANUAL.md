@@ -28,9 +28,8 @@ Sistema de combustível com bicos e mangueira, recarga de elétricos, jerry can,
 | Recurso | Obrigatório | Observação |
 |---|---|---|
 | `qb-core` (ou `qbx-core`) | Sim | Definido em `Config.Core`. O manifesto também importa `@qb-core/shared/locale.lua` |
-| `PolyZone` | Sim | Detecção das zonas dos postos e das áreas de abastecimento de aeronaves/barcos |
 | `interact-sound` | Sim | Sons de bico, abastecimento e recarga |
-| `ox_lib` | Sim | Importado no `fxmanifest.lua`. Menus, input, drawtext e progressbar quando `Config.Ox.*` estiverem em `true` |
+| `ox_lib` | Sim | Importado no `fxmanifest.lua`. Zonas dos postos e das áreas de aeronaves e barcos; menus, input, drawtext e progressbar quando `Config.Ox.*` estiverem em `true` |
 | `oxmysql` | Sim | Tabela `fuel_stations` |
 | `ox_target` | Sim (na config atual) | Declarado em `dependencies`. `Config.TargetResource` decide qual export de target é chamado |
 | `cdn-fool` | Sim se `Config.ElectricChargerModel = true` | Os modelos `electric_charger` e `electric_nozzle` foram movidos para o recurso `cdn-fool`; as linhas `data_file` no `fxmanifest.lua` deste recurso estão comentadas |
@@ -52,7 +51,6 @@ Sistema de combustível com bicos e mangueira, recarga de elétricos, jerry can,
 4. Registre os itens `jerrycan` e `syphoningkit` no inventário (ver [Itens](#itens)) e copie as imagens de `assets/images/` para a pasta de imagens do inventário.
 5. Garanta que o `cdn-fool` esteja no `server.cfg` **antes** do `cdn-fuel`, para que os modelos do carregador elétrico existam:
    ```
-   ensure PolyZone
    ensure interact-sound
    ensure cdn-fool
    ensure cdn-fuel
@@ -90,7 +88,7 @@ Arquivo: `shared/config.lua`.
 |---|---|---|---|
 | `Config.Core` | string | Sim | Nome do recurso do core. `'qb-core'` ou `'qbx-core'` |
 | `Config.FuelDebug` | bool | Sim | Logs de diagnóstico. **Também registra os comandos de debug** (`/setfuel`, `/getCachedFuelPrice`, `/getVehNameForBlacklist`) |
-| `Config.PolyDebug` | bool | Sim | Desenha as PolyZones para conferência visual |
+| `Config.PolyDebug` | bool | Sim | Desenha as zonas para conferência visual |
 | `Config.ShowNearestGasStationOnly` | bool | Sim | Mostra no mapa só o posto mais próximo |
 | `Config.LeaveEngineRunning` | bool | Sim | Mantém o motor ligado ao sair do veículo segurando F |
 | `Config.VehicleBlowUp` | bool | Sim | Permite que o veículo exploda ao abastecer com o motor ligado |
@@ -189,7 +187,7 @@ Arquivo: `shared/config.lua`.
 
 ## Postos de gasolina
 
-`Config.GasStations` traz 27 postos, cada um com uma PolyZone, um ped de gerência e um ponto de carregador elétrico.
+`Config.GasStations` traz 27 postos, cada um com uma zona, um ped de gerência e um ponto de carregador elétrico.
 
 | Campo | Tipo | Obrigatório | Descrição |
 |---|---|---|---|
@@ -210,7 +208,7 @@ O estado persistente de cada posto (dono, reserva, preço, saldo e nome) vive na
 
 Falando com o ped do posto que possui: comprar reservas de combustível, definir o preço do litro (limitado por `MinimumFuelPrice` e `MaxFuelPrice`), sacar e depositar no caixa do posto, renomear o posto (filtrado pela `ProfanityList`), desligar as bombas (se `Config.EmergencyShutOff`) e vender o posto de volta por `GasStationSellPercentage` do valor.
 
-Com `Config.OwnersPickupFuel = true`, a reserva comprada não cai direto: o dono recebe um caminhão em `Config.DeliveryTruckSpawns` e precisa levá-lo até a PolyZone de entrega para que os litros entrem no posto.
+Com `Config.OwnersPickupFuel = true`, a reserva comprada não cai direto: o dono recebe um caminhão em `Config.DeliveryTruckSpawns` e precisa levá-lo até o posto para que os litros entrem na reserva. O caminhão aparece quando ele chega perto do depósito, e a entrega paga metade dos litros em dinheiro. Se ele sair do servidor no meio, o combustível já pago entra no posto sozinho.
 
 ---
 

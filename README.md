@@ -54,7 +54,7 @@ Make sure you have the following dependencies, otherwise, issues most likely wil
 - [qb-target](https://github.com/BerkieBb/qb-target)
 - [qb-menu](https://github.com/qbcore-framework/qb-menu) **&** [qb-input](https://github.com/qbcore-framework/qb-input) **OR** [ox_lib](https://github.com/overextended/ox_lib)
 - [interact-sound](https://github.com/plunkettscott/interact-sound)
-- [PolyZone](https://github.com/qbcore-framework/PolyZone)
+- [ox_lib](https://github.com/overextended/ox_lib) (zones)
 - _Other dependencies are included in the resource._
 
 

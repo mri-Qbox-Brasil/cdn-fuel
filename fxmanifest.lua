@@ -2,7 +2,7 @@ fx_version 'cerulean'
 game 'gta5'
 author 'https://www.github.com/CodineDev' -- Base Refueling System: (https://github.com/InZidiuZ/LegacyFuel), other code by Codine (https://www.github.com/CodineDev).
 description 'cdn-fuel'
-version '2.1.9'
+version '2.2.0'
 
 shared_scripts {
     'shared/config.lua',
@@ -17,7 +17,7 @@ shared_scripts {
 }
 
 client_scripts {
-    '@PolyZone/client.lua',
+    'mri/zones.lua',
     'client/fuel_cl.lua',
     'client/electric_cl.lua',
     'client/station_cl.lua',
@@ -41,7 +41,6 @@ exports { -- Call with exports['cdn-fuel']:GetFuel or exports['cdn-fuel']:SetFue
 lua54 'yes'
 
 dependencies { -- Make sure these are started before cdn-fuel in your server.cfg!
-    'PolyZone',
     'interact-sound',
     -- QB-Core Functionality (Input, Target, Menu)
     -- 'qb-target',

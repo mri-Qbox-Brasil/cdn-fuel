@@ -120,13 +120,11 @@ if Config.PlayerOwnedGasStationsEnabled then -- This is so Player Owned Gas Stat
         local location = data.location
         local price = data.price
         local amount = data.amount
-        TriggerServerEvent('cdn-fuel:stations:server:buyreserves', location, price, amount)
+        TriggerServerEvent('cdn-fuel:stations:server:buyreserves', location, amount)
         if Config.FuelDebug then print("^5Attempting Purchase of ^2"..amount.. "^5 Fuel Reserves for location #"..location.."! Purchase Price: ^2"..price) end
     end)
 
     RegisterNetEvent('cdn-fuel:station:client:initiatefuelpickup', function(amountBought, finalReserveAmountAfterPurchase, location)
-        local status = lib.callback('md-refuelcdn:server:status', false)
-        if not status then return QBCore.Functions.Notify('Trabalho indisponível!', 'error') end
         if amountBought and finalReserveAmountAfterPurchase and location then
             ReservePickupData = nil
             ReservePickupData = {
@@ -135,157 +133,153 @@ if Config.PlayerOwnedGasStationsEnabled then -- This is so Player Owned Gas Stat
                 location = location,
             }
 
-            if SpawnPickupVehicles() then
-                QBCore.Functions.Notify(Lang:t("fuel_order_ready"), 'success')
-                SetNewWaypoint(Config.DeliveryTruckSpawns['truck'].x, Config.DeliveryTruckSpawns['truck'].y)
-                SetUseWaypointAsDestination(true)
-                ReservePickupData.blip = CreateBlip(vector3(Config.DeliveryTruckSpawns['truck'].x, Config.DeliveryTruckSpawns['truck'].y, Config.DeliveryTruckSpawns['truck'].z), "Truck Pickup")
-                SetBlipColour(ReservePickupData.blip, 5)
+            QBCore.Functions.Notify(Lang:t("fuel_order_ready"), 'success')
+            SetNewWaypoint(Config.DeliveryTruckSpawns['truck'].x, Config.DeliveryTruckSpawns['truck'].y)
+            SetUseWaypointAsDestination(true)
+            ReservePickupData.blip = CreateBlip(vector3(Config.DeliveryTruckSpawns['truck'].x, Config.DeliveryTruckSpawns['truck'].y, Config.DeliveryTruckSpawns['truck'].z), "Truck Pickup")
+            SetBlipColour(ReservePickupData.blip, 5)
 
-                -- Create Zone
-                ReservePickupData.PolyZone = PolyZone:Create(Config.DeliveryTruckSpawns.PolyZone.coords, {
-                    name = "cdn_fuel_zone_delivery_truck_pickup",
-                    minZ = Config.DeliveryTruckSpawns.PolyZone.minz,
-                    maxZ = Config.DeliveryTruckSpawns.PolyZone.maxz,
-                    debugPoly = Config.PolyDebug
-                })
+            -- Create Zone
+            local pickupArea = Config.DeliveryTruckSpawns.PolyZone
+            ReservePickupData.zone = CreateFuelZone(pickupArea.coords, pickupArea.minz, pickupArea.maxz, function(isPointInside)
+                if isPointInside then
+                    -- One visit is enough, a second would start another delivery loop. Next tick: ox_lib is still walking its zone list here.
+                    SetTimeout(0, function() ReservePickupData.zone:remove() end)
+                    if Config.FuelDebug then
+                        print("Player has arrived at the pickup location!")
+                    end
+                    RemoveBlip(ReservePickupData.blip)
+                    ReservePickupData.blip = nil
+                    CreateThread(function()
+                        local ped = PlayerPedId()
+                        local alreadyHasTruck = false
+                        local hasArrivedAtLocation = false
+                        local VehicleDelivered = false
+                        local EndAwaitListener = false
+                        local stopNotifyTemp = false
+                        local AwaitingInput = false
+                        while true do
+                            Wait(100)
+                            if VehicleDelivered then break end
+                            if IsPedInAnyVehicle(ped, false) then
+                                if GetVehiclePedIsIn(ped, false) == spawnedDeliveryTruck then
+                                    if Config.FuelDebug then
+                                        print("Player is inside of the delivery truck!")
+                                    end
 
-                -- Setup onPlayerInOut Events for zone that is created.
-                ReservePickupData.PolyZone:onPlayerInOut(function(isPointInside)
-                    if isPointInside then
-                        if Config.FuelDebug then
-                            print("Player has arrived at the pickup location!")
-                        end
-                        RemoveBlip(ReservePickupData.blip)
-                        ReservePickupData.blip = nil
-                        CreateThread(function()
-                            local ped = PlayerPedId()
-                            local alreadyHasTruck = false
-                            local hasArrivedAtLocation = false
-                            local VehicleDelivered = false
-                            local EndAwaitListener = false
-                            local stopNotifyTemp = false
-                            local AwaitingInput = false
-                            while true do
-                                Wait(100)
-                                if VehicleDelivered then break end
-                                if IsPedInAnyVehicle(ped, false) then
-                                    if GetVehiclePedIsIn(ped, false) == spawnedDeliveryTruck then
-                                        if Config.FuelDebug then
-                                            print("Player is inside of the delivery truck!")
-                                        end
+                                    if not alreadyHasTruck then
+                                        local loc = {}
+                                        loc.x, loc.y = Config.GasStations[ReservePickupData.location].pedcoords.x, Config.GasStations[ReservePickupData.location].pedcoords.y
+                                        SetNewWaypoint(loc.x, loc.y)
+                                        SetUseWaypointAsDestination(true)
+                                        alreadyHasTruck = true
+                                    else
+                                        if not CreatedEventHandler then
+                                            CreatedEventHandler = true
+                                            local function AwaitInput()
+                                                if AwaitingInput then return end
+                                                AwaitingInput = true
+                                                if Config.FuelDebug then print("Executing function `AwaitInput()`") end
+                                                CreateThread(function()
+                                                    while true do
+                                                        Wait(0)
+                                                        if EndAwaitListener or not hasArrivedAtLocation then
+                                                            AwaitingInput = false
+                                                            break
+                                                        end
+                                                        if IsControlJustReleased(2, 38) then
+                                                            local distBetweenTruckAndTrailer = #(GetEntityCoords(spawnedDeliveryTruck) - GetEntityCoords(spawnedTankerTrailer))
+                                                            if distBetweenTruckAndTrailer > 10.0 then
+                                                                distBetweenTruckAndTrailer = nil
+                                                                if not stopNotifyTemp then
+                                                                    QBCore.Functions.Notify(Lang:t("trailer_too_far"), 'error', 7500)
+                                                                end
+                                                                stopNotifyTemp = true
+                                                                Wait(1000)
+                                                                stopNotifyTemp = false
+                                                            else
+                                                                EndAwaitListener = true
+                                                                local ped = PlayerPedId()
+                                                                VehicleDelivered = true
+                                                                -- Handle Vehicle Dropoff
+                                                                -- Get Ped Out of Vehicle if Inside --
+                                                                if IsPedInAnyVehicle(ped, true) and GetVehiclePedIsIn(ped, false) == spawnedDeliveryTruck then
+                                                                    TaskLeaveVehicle(
+                                                                        ped --[[ Ped ]],
+                                                                        spawnedDeliveryTruck --[[ Vehicle ]],
+                                                                        1 --[[ flags | integer ]]
+                                                                    )
+                                                                    Wait(5000)
+                                                                end
 
-                                        if not alreadyHasTruck then
-                                            local loc = {}
-                                            loc.x, loc.y = Config.GasStations[ReservePickupData.location].pedcoords.x, Config.GasStations[ReservePickupData.location].pedcoords.y
-                                            SetNewWaypoint(loc.x, loc.y)
-                                            SetUseWaypointAsDestination(true)
-                                            alreadyHasTruck = true
-                                        else
-                                            if not CreatedEventHandler then
-                                                local function AwaitInput()
-                                                    if AwaitingInput then return end
-                                                    AwaitingInput = true
-                                                    if Config.FuelDebug then print("Executing function `AwaitInput()`") end
-                                                    CreateThread(function()
-                                                        while true do
-                                                            Wait(0)
-                                                            if EndAwaitListener or not hasArrivedAtLocation then
+                                                                if Config.Ox.DrawText then
+                                                                    lib.hideTextUI()
+                                                                else
+                                                                    exports[Config.Core]:HideText()
+                                                                end
+
+                                                                -- Remove Vehicle --
+                                                                DeleteEntity(spawnedDeliveryTruck)
+                                                                DeleteEntity(spawnedTankerTrailer)
+                                                                -- Send Data to Server to Put Into Station --
+                                                                TriggerServerEvent('cdn-fuel:station:server:fuelpickup:finished', ReservePickupData.location)
+                                                                -- Remove Handler
+                                                                RemoveEventHandler(locationSwapHandler)
                                                                 AwaitingInput = false
+                                                                CreatedEventHandler = false
+                                                                ReservePickupData = nil
+                                                                ReservePickupData = {}
+                                                                -- Break Loop
                                                                 break
                                                             end
-                                                            if IsControlJustReleased(2, 38) then
-                                                                local distBetweenTruckAndTrailer = #(GetEntityCoords(spawnedDeliveryTruck) - GetEntityCoords(spawnedTankerTrailer))
-                                                                if distBetweenTruckAndTrailer > 10.0 then
-                                                                    distBetweenTruckAndTrailer = nil
-                                                                    if not stopNotifyTemp then
-                                                                        QBCore.Functions.Notify(Lang:t("trailer_too_far"), 'error', 7500)
-                                                                    end
-                                                                    stopNotifyTemp = true
-                                                                    Wait(1000)
-                                                                    stopNotifyTemp = false
-                                                                else
-                                                                    EndAwaitListener = true
-                                                                    local ped = PlayerPedId()
-                                                                    VehicleDelivered = true
-                                                                    -- Handle Vehicle Dropoff
-                                                                    -- Remove PolyZone --
-                                                                    ReservePickupData.PolyZone:destroy()
-                                                                    ReservePickupData.PolyZone = nil
-                                                                    -- Get Ped Out of Vehicle if Inside --
-                                                                    if IsPedInAnyVehicle(ped, true) and GetVehiclePedIsIn(ped, false) == spawnedDeliveryTruck then
-                                                                        TaskLeaveVehicle(
-                                                                            ped --[[ Ped ]],
-                                                                            spawnedDeliveryTruck --[[ Vehicle ]],
-                                                                            1 --[[ flags | integer ]]
-                                                                        )
-                                                                        Wait(5000)
-                                                                    end
-
-                                                                    if Config.Ox.DrawText then
-                                                                        lib.hideTextUI()
-                                                                    else
-                                                                        exports[Config.Core]:HideText()
-                                                                    end
-
-                                                                    -- Remove Vehicle --
-                                                                    DeleteEntity(spawnedDeliveryTruck)
-                                                                    DeleteEntity(spawnedTankerTrailer)
-                                                                    -- Send Data to Server to Put Into Station --
-                                                                    TriggerServerEvent('cdn-fuel:station:server:fuelpickup:finished', ReservePickupData.location, ReservePickupData.amountBought)
-                                                                    -- Remove Handler
-                                                                    RemoveEventHandler(locationSwapHandler)
-                                                                    AwaitingInput = false
-                                                                    CreatedEventHandler = false
-                                                                    ReservePickupData = nil
-                                                                    ReservePickupData = {}
-                                                                    -- Break Loop
-                                                                    break
-                                                                end
-                                                            end
                                                         end
-                                                    end)
-                                                    AwaitingInput = true
-                                                end
-                                                locationSwapHandler = AddEventHandler('cdn-fuel:stations:updatelocation', function(location)
-                                                    if location == nil or location ~= ReservePickupData.location then
-                                                        hasArrivedAtLocation = false
-                                                        if Config.Ox.DrawText then
-                                                            lib.hideTextUI()
-                                                        else
-                                                            exports[Config.Core]:HideText()
-                                                        end
-                                                        -- Break Listener
-                                                        EndAwaitListener = true
-                                                        Wait(50)
-                                                        EndAwaitListener = false
-                                                    else
-                                                        hasArrivedAtLocation = true
-                                                        if Config.Ox.DrawText then
-                                                            lib.showTextUI(Lang:t("draw_text_fuel_dropoff"), {
-                                                                position = 'right-center'
-                                                            })
-                                                        else
-                                                            exports[Config.Core]:DrawText(Lang:t("draw_text_fuel_dropoff"), 'left')
-                                                        end
-                                                        -- Add Listner for Keypress
-                                                        AwaitInput()
                                                     end
                                                 end)
+                                                AwaitingInput = true
                                             end
+                                            locationSwapHandler = AddEventHandler('cdn-fuel:stations:updatelocation', function(location)
+                                                if location == nil or location ~= ReservePickupData.location then
+                                                    hasArrivedAtLocation = false
+                                                    if Config.Ox.DrawText then
+                                                        lib.hideTextUI()
+                                                    else
+                                                        exports[Config.Core]:HideText()
+                                                    end
+                                                    -- Break Listener
+                                                    EndAwaitListener = true
+                                                    Wait(50)
+                                                    EndAwaitListener = false
+                                                else
+                                                    hasArrivedAtLocation = true
+                                                    if Config.Ox.DrawText then
+                                                        lib.showTextUI(Lang:t("draw_text_fuel_dropoff"), {
+                                                            position = 'right-center'
+                                                        })
+                                                    else
+                                                        exports[Config.Core]:DrawText(Lang:t("draw_text_fuel_dropoff"), 'left')
+                                                    end
+                                                    -- Add Listner for Keypress
+                                                    AwaitInput()
+                                                end
+                                            end)
                                         end
                                     end
                                 end
                             end
-                        end)
-                    else
+                        end
+                    end)
+                end
+            end)
 
-                    end
-                end)
-            else
-                -- This is just a worst case scenario event, if the vehicles somehow do not spawn.
-                TriggerServerEvent('cdn-fuel:station:server:fuelpickup:failed', location)
-            end
+            -- A truck created from across the map can vanish before the owner gets there.
+            CreateThread(function()
+                local depot = Config.DeliveryTruckSpawns['truck'].xyz
+                while #(GetEntityCoords(PlayerPedId()) - depot) > 150.0 do Wait(500) end
+                if not SpawnPickupVehicles() then
+                    -- This is just a worst case scenario event, if the vehicles somehow do not spawn.
+                    TriggerServerEvent('cdn-fuel:station:server:fuelpickup:failed', location)
+                end
+            end)
         else
             if Config.FuelDebug then
                 print("An error has occurred. The amountBought / finalReserveAmountAfterPurchase / location is nil: `cdn-fuel:station:client:initiatefuelpickup`")

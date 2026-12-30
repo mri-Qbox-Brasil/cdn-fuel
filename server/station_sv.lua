@@ -148,108 +148,85 @@ if Config.PlayerOwnedGasStationsEnabled then -- This is so Player Owned Gas Stat
     end)
 
 
-    RegisterNetEvent('cdn-fuel:stations:server:buyreserves', function(location, price, amount)
-        local location = location
-        local price = math.ceil(price)
-        local amount = amount
+    ---Puts the paid fuel in the station and closes the order.
+    ---@param location number
+    local function DeliverOrder(location)
+        local order = FuelPickupSent[location]
+        FuelPickupSent[location] = nil
+        MySQL.Async.execute('UPDATE fuel_stations SET fuel = LEAST(fuel + ?, ?) WHERE `location` = ?', {order.amountBought, Config.MaxFuelReserves, location})
+    end
+
+    RegisterNetEvent('cdn-fuel:stations:server:buyreserves', function(location, amount)
         local src = source
         local Player = QBCore.Functions.GetPlayer(src)
-        local result = MySQL.Sync.fetchAll('SELECT * FROM fuel_stations WHERE `location` = ?', {location})
-        if result then
-            if Config.FuelDebug then print("Result Fetched!") end
-            for k, v in pairs(result) do
-                local gasstationinfo = json.encode(v)
-                if Config.FuelDebug then print(gasstationinfo) print(v.fuel) end
-                if v.fuel + amount > Config.MaxFuelReserves then
-                    ReserveBuyPossible = false
-                    if Config.FuelDebug then print("Purchase is not possible, as reserves will be greater than the maximum amount!") end
-                    TriggerClientEvent('QBCore:Notify', src, Lang:t("station_reserves_over_max"), 'error')
-                elseif v.fuel + amount <= Config.MaxFuelReserves then
-                    ReserveBuyPossible = true
-                    OldAmount = v.fuel
-                    NewAmount = OldAmount + amount
-                    if Config.FuelDebug then print("Purchase is possible, as reserves will be below or equal to the maximum amount!") end
-                else
-                    if Config.FuelDebug then print('error fetching v.fuel') end
-                end
-            end
-        else
-            if Config.FuelDebug then print("No Result Fetched!!") end
-        end
-        if Config.FuelDebug then print("Attempting Sale Server Side for location: #"..location.." for Price: $"..price) end
+        amount = math.floor(tonumber(amount) or 0)
+        if not Player or not Config.GasStations[location] or not (amount >= 1) then return end
 
-        local status = exports['maji-gasdelivery']:Refuelcdn_status()
-        if status then
-            TriggerClientEvent('QBCore:Notify', src, "Estamos com um pedido em andamento, tente mais tarde.", 'error', 10000)
+        local station = MySQL.Sync.fetchAll('SELECT owned, owner, fuel FROM fuel_stations WHERE `location` = ?', {location})[1]
+        if not station or station.owned ~= 1 or station.owner ~= Player.PlayerData.citizenid then
+            TriggerClientEvent('QBCore:Notify', src, Lang:t("station_not_owner"), 'error')
+            return
+        end
+        if FuelPickupSent[location] then
+            TriggerClientEvent('QBCore:Notify', src, "Este posto já tem um pedido em andamento, conclua a entrega antes.", 'error', 10000)
+            return
+        end
+        if station.fuel + amount > Config.MaxFuelReserves then
+            TriggerClientEvent('QBCore:Notify', src, Lang:t("station_reserves_over_max"), 'error')
             return
         end
 
-        if ReserveBuyPossible and Player.Functions.RemoveMoney("bank", price, "Purchased"..amount.."L of Reserves for: "..Config.GasStations[location].label.." @ $"..Config.FuelReservesPrice.." / L!") then
-            if not Config.OwnersPickupFuel then
-                MySQL.Async.execute('UPDATE fuel_stations SET fuel = ? WHERE `location` = ?', {NewAmount, location})
-                if Config.FuelDebug then print("SQL Execute Update: fuel_station level to: "..NewAmount.. " Math: ("..amount.." + "..OldAmount.." = "..NewAmount) end
-            else
-                FuelPickupSent[location] = {
-                    ['src'] = src,
-                    ['refuelAmount'] = NewAmount,
-                    ['amountBought'] = amount,
-                }
-                TriggerClientEvent("md-refuelcdn:client:set", -1, amount, NewAmount, location)
-                TriggerEvent("md-refuelcdn:server:set")
-                TriggerClientEvent('QBCore:Notify', -1, "Um novo carregamento de combustível está disponível!", 'success', 30000)
-
-                -- TriggerClientEvent('cdn-fuel:station:client:initiatefuelpickup', src, amount, NewAmount, location)
-                if Config.FuelDebug then print("Initiating a Fuel Pickup for Location: "..location.." with for the amount of "..NewAmount.." | Triggered By: Source: "..src) end
-            end
-
-        elseif ReserveBuyPossible then
+        local cost = amount * Config.FuelReservesPrice
+        local price = math.ceil(cost + GlobalTax(cost))
+        if not Player.Functions.RemoveMoney("bank", price, "Purchased"..amount.."L of Reserves for: "..Config.GasStations[location].label.." @ $"..Config.FuelReservesPrice.." / L!") then
             TriggerClientEvent('QBCore:Notify', src, Lang:t("not_enough_money"), 'error')
+            return
         end
+
+        FuelPickupSent[location] = { src = src, amountBought = amount }
+        if Config.OwnersPickupFuel then
+            TriggerClientEvent('cdn-fuel:station:client:initiatefuelpickup', src, amount, station.fuel + amount, location)
+        else
+            DeliverOrder(location)
+        end
+        if Config.FuelDebug then print("Reserves sold: "..amount.."L for location #"..location.." at $"..price.." | Source: "..src) end
     end)
 
     RegisterNetEvent('cdn-fuel:station:server:fuelpickup:failed', function(location)
         local src = source
-        if location then
-            if FuelPickupSent[location] then
-                local cid = QBCore.Functions.GetPlayer(src).PlayerData.citizenid
-                MySQL.Async.execute('UPDATE fuel_stations SET fuel = ? WHERE `location` = ?', {FuelPickupSent[location]['refuelAmount'], location})
-                TriggerClientEvent('QBCore:Notify', src, Lang:t("fuel_pickup_failed"), 'success')
-                -- This will print player information just in case someone figures out a way to exploit this.
-                print("User encountered an error with fuel pickup, so we are updating the fuel level anyways, and cancelling the pickup. SQL Execute Update: fuel_station level to: "..FuelPickupSent[location].refuelAmount.. " | Source: "..src.." | Citizen Id: "..cid..".")
-                FuelPickupSent[location] = nil
-            else
-                if Config.FuelDebug then
-                    print("`cdn-fuel:station:server:fuelpickup:failed` | FuelPickupSent[location] is not valid! Location: "..location)
-                end
-                -- They are probably exploiting in some way/shape/form.
-            end
+        local order = location and FuelPickupSent[location]
+        if not order or order.src ~= src then return end
+        DeliverOrder(location)
+        TriggerClientEvent('QBCore:Notify', src, Lang:t("fuel_pickup_failed"), 'success')
+    end)
+
+    RegisterNetEvent('cdn-fuel:station:server:fuelpickup:finished', function(location)
+        local src = source
+        local order = location and FuelPickupSent[location]
+        if not order or order.src ~= src then return end
+
+        local Player = QBCore.Functions.GetPlayer(src)
+        local spot = Config.GasStations[location].pedcoords
+        if not Player or #(GetEntityCoords(GetPlayerPed(src)) - vector3(spot.x, spot.y, spot.z)) > 150.0 then return end
+
+        DeliverOrder(location)
+        local pay = math.floor(order.amountBought * 0.5)
+        Player.Functions.AddMoney("bank", pay, "Pagamento por Reabastecimento de Posto")
+        TriggerClientEvent('QBCore:Notify', src, "Entrega concluída: "..order.amountBought.." litros no posto. Recebeu R$"..pay.." pelo serviço!", 'success', 10000)
+        if GetResourceState('cw-rep') == 'started' then exports["cw-rep"]:updateSkill(src, "trucker", 5) end
+    end)
+
+    -- The fuel is already paid for, so an owner who leaves mid-delivery still gets it.
+    AddEventHandler('playerDropped', function()
+        local src = source
+        for location, order in pairs(FuelPickupSent) do
+            if order.src == src then DeliverOrder(location) end
         end
     end)
 
-    RegisterNetEvent('cdn-fuel:station:server:fuelpickup:finished', function(location, amount)
-        local src = source
-        local Player = QBCore.Functions.GetPlayer(src)
-        local amount = amount * 0.5
-        Player.Functions.AddMoney("bank", amount, "Pagamento por Reabastecimento de Posto")
-        TriggerClientEvent('QBCore:Notify', src, "Recebeu R$"..amount.." de pagamento pelo serviço!", 'success', 10000)
-        exports["cw-rep"]:updateSkill(source, "trucker", 5)
-        if location then
-            if FuelPickupSent[location] then
-                local cid = QBCore.Functions.GetPlayer(src).PlayerData.citizenid
-                MySQL.Async.execute('UPDATE fuel_stations SET fuel = ? WHERE `location` = ?', {FuelPickupSent[location].refuelAmount, location})
-                TriggerClientEvent('QBCore:Notify', src, string.format(Lang:t("fuel_pickup_success"), tostring(tonumber(FuelPickupSent[location].refuelAmount))), 'success')
-                -- This will print player information just in case someone figures out a way to exploit this.
-                if Config.FuelDebug then
-                    print("User successfully dropped off fuel truck, so we are updating the fuel level and clearing the pickup table. SQL Execute Update: fuel_station level to: "..FuelPickupSent[location].refuelAmount.. " | Source: "..src.." | Citizen Id: "..cid..".")
-                end
-                FuelPickupSent[location] = nil
-            else
-                if Config.FuelDebug then
-                    print("FuelPickupSent[location] is not valid! Location: "..location)
-                end
-                -- They are probably exploiting in some way/shape/form.
-            end
-        end
+    AddEventHandler('onResourceStop', function(resource)
+        if resource ~= GetCurrentResourceName() then return end
+        for location in pairs(FuelPickupSent) do DeliverOrder(location) end
     end)
 
     RegisterNetEvent('cdn-fuel:station:server:updatelocationname', function(newName, location)
