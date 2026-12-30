@@ -7,12 +7,20 @@ local function GlobalTax(value)
 	return tax
 end
 
+---@type table<number, number> what each player was charged at the pump and no station was credited for yet
+FuelPaid = {}
+
+AddEventHandler('playerDropped', function() FuelPaid[source] = nil end)
+
 --- Events
 if Config.RenewedPhonePayment then
 	RegisterNetEvent('cdn-fuel:server:phone:givebackmoney', function(amount)
 		local src = source
 		local player = QBCore.Functions.GetPlayer(src)
-		player.Functions.AddMoney("bank", math.ceil(amount), Lang:t("phone_refund_payment_label"))
+		local refund = math.min(math.ceil(tonumber(amount) or 0), FuelPaid[src] or 0)
+		if not player or not (refund > 0) then return end
+		FuelPaid[src] = FuelPaid[src] - refund
+		player.Functions.AddMoney("bank", refund, Lang:t("phone_refund_payment_label"))
 	end)
 end
 
@@ -90,7 +98,9 @@ RegisterNetEvent("cdn-fuel:server:PayForFuel", function(amount, purchasetype, Fu
 	end
 	local payString = Lang:t("menu_pay_label_1") ..FuelPrice..Lang:t("menu_pay_label_2")
 	if electric then payString = Lang:t("menu_electric_payment_label_1") ..FuelPrice..Lang:t("menu_electric_payment_label_2") end
-	Player.Functions.RemoveMoney(moneyremovetype, total, payString)
+	if (moneyremovetype == "bank" or moneyremovetype == "cash") and Player.Functions.RemoveMoney(moneyremovetype, total, payString) and not electric then
+		FuelPaid[src] = (FuelPaid[src] or 0) + total
+	end
 end)
 
 RegisterNetEvent("cdn-fuel:server:purchase:jerrycan", function(purchasetype)

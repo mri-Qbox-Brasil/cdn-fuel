@@ -289,7 +289,6 @@ if Config.PlayerOwnedGasStationsEnabled then -- This is so Player Owned Gas Stat
 
     RegisterNetEvent('cdn-fuel:stations:client:purchaselocation', function(data)
         local location = data.location
-        local CitizenID = QBCore.Functions.GetPlayerData().citizenid
         CanOpen = false
         Wait(5)
         QBCore.Functions.TriggerCallback('cdn-fuel:server:locationpurchased', function(result)
@@ -304,7 +303,7 @@ if Config.PlayerOwnedGasStationsEnabled then -- This is so Player Owned Gas Stat
         Wait(Config.WaitTime)
 
         if not IsOwned then
-            TriggerServerEvent('cdn-fuel:server:buyStation', location, CitizenID)
+            TriggerServerEvent('cdn-fuel:server:buyStation', location)
         elseif IsOwned then
             QBCore.Functions.Notify(Lang:t("station_already_owned"), 'error', 7500)
         end
@@ -1050,7 +1049,7 @@ if Config.PlayerOwnedGasStationsEnabled then -- This is so Player Owned Gas Stat
                     if (StationBalance - WithdrawAmount) < 0 then
                         QBCore.Functions.Notify(Lang:t("station_withdraw_too_much"), 'error', 7500)
                     else
-                        TriggerServerEvent('cdn-fuel:station:server:Withdraw', amount, location, StationBalance)
+                        TriggerServerEvent('cdn-fuel:station:server:Withdraw', amount, location)
                     end
                 end
             else
@@ -1075,7 +1074,7 @@ if Config.PlayerOwnedGasStationsEnabled then -- This is so Player Owned Gas Stat
                     if (StationBalance - WithdrawAmount) < 0 then
                         QBCore.Functions.Notify(Lang:t("station_withdraw_too_much"), 'error', 7500)
                     else
-                        TriggerServerEvent('cdn-fuel:station:server:Withdraw', amount, location, StationBalance)
+                        TriggerServerEvent('cdn-fuel:station:server:Withdraw', amount, location)
                     end
                 end
             end
@@ -1123,7 +1122,7 @@ if Config.PlayerOwnedGasStationsEnabled then -- This is so Player Owned Gas Stat
                     if (DepositAmount) > bankmoney then
                         QBCore.Functions.Notify(Lang:t("station_deposity_too_much"), "error")
                     else
-                        TriggerServerEvent('cdn-fuel:station:server:Deposit', amount, location, StationBalance)
+                        TriggerServerEvent('cdn-fuel:station:server:Deposit', amount, location)
                     end
                 end
             else
@@ -1147,7 +1146,7 @@ if Config.PlayerOwnedGasStationsEnabled then -- This is so Player Owned Gas Stat
                     if (DepositAmount) > bankmoney then
                         QBCore.Functions.Notify(Lang:t("station_deposity_too_much"), "error")
                     else
-                        TriggerServerEvent('cdn-fuel:station:server:Deposit', amount, location, StationBalance)
+                        TriggerServerEvent('cdn-fuel:station:server:Deposit', amount, location)
                     end
                 end
             end

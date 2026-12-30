@@ -1643,6 +1643,9 @@ RegisterNetEvent('cdn-fuel:jerrycan:refueljerrycan', function(data)
 					TriggerServerEvent('cdn-fuel:info', "add", tonumber(refuelAmount), srcPlayerData, itemData)
 				end
 
+				-- Paid first: the station is only credited with what was charged.
+				local total = (tonumber(refuelAmount) * FuelPrice) + GlobalTax(tonumber(refuelAmount) * FuelPrice)
+				TriggerServerEvent('cdn-fuel:server:PayForFuel', total, "cash", FuelPrice)
 				if Config.PlayerOwnedGasStationsEnabled and not Config.UnlimitedFuel then
 					TriggerServerEvent('cdn-fuel:station:server:updatereserves', "remove", tonumber(refuelAmount), (ReserveLevels or 0), CurrentLocation)
 					if CachedFuelPrice ~= nil then
@@ -1653,8 +1656,6 @@ RegisterNetEvent('cdn-fuel:jerrycan:refueljerrycan', function(data)
 				else
 					if Config.FuelDebug then print("Config.PlayerOwnedGasStationsEnabled == false or Config.UnlimitedFuel == true, this means reserves will not be changed.") end
 				end
-				local total = (tonumber(refuelAmount) * FuelPrice) + GlobalTax(tonumber(refuelAmount) * FuelPrice)
-				TriggerServerEvent('cdn-fuel:server:PayForFuel', total, "cash", FuelPrice)
 			else
 				SetEntityVisible(fuelnozzle, true, 0)
 				DeleteObject(JerrycanProp)
@@ -1708,6 +1709,9 @@ RegisterNetEvent('cdn-fuel:jerrycan:refueljerrycan', function(data)
 				else
 					TriggerServerEvent('cdn-fuel:info', "add", tonumber(refuelAmount), srcPlayerData, jerryCanData)
 				end
+				-- Paid first: the station is only credited with what was charged.
+				local total = (tonumber(refuel.amount) * FuelPrice) + GlobalTax(tonumber(refuel.amount) * FuelPrice)
+				TriggerServerEvent('cdn-fuel:server:PayForFuel', total, "cash", FuelPrice, false, CachedFuelPrice)
 				if RefuelingType == nil then
 					if Config.PlayerOwnedGasStationsEnabled and not Config.UnlimitedFuel then
 						TriggerServerEvent('cdn-fuel:station:server:updatereserves', "remove", tonumber(refuel.amount), (ReserveLevels or 0), CurrentLocation)
@@ -1721,8 +1725,6 @@ RegisterNetEvent('cdn-fuel:jerrycan:refueljerrycan', function(data)
 						if Config.FuelDebug then print("Config.PlayerOwnedGasStationsEnabled == false or Config.UnlimitedFuel == true, this means reserves will not be changed.") end
 					end
 				end
-				local total = (tonumber(refuel.amount) * FuelPrice) + GlobalTax(tonumber(refuel.amount) * FuelPrice)
-				TriggerServerEvent('cdn-fuel:server:PayForFuel', total, "cash", FuelPrice, false, CachedFuelPrice)
 			end, function() -- Play When Cancel
 				SetEntityVisible(fuelnozzle, true, 0)
 				DeleteObject(JerrycanProp)

@@ -52,101 +52,121 @@ if Config.PlayerOwnedGasStationsEnabled then -- This is so Player Owned Gas Stat
         end
     end)
 
-    RegisterNetEvent('cdn-fuel:server:buyStation', function(location, CitizenID)
+    ---@return boolean
+    local function OwnsStation(src, location)
+        local Player = QBCore.Functions.GetPlayer(src)
+        if not Player or not Config.GasStations[location] then return false end
+        local owner = MySQL.scalar.await('SELECT owner FROM fuel_stations WHERE `location` = ? AND owned = 1', {location})
+        if owner == Player.PlayerData.citizenid then return true end
+        TriggerClientEvent('QBCore:Notify', src, Lang:t("station_not_owner"), 'error')
+        return false
+    end
+
+    ---@return boolean
+    local function IsAtStation(src, location)
+        local station = Config.GasStations[location]
+        if not station then return false end
+        local spot = station.pedcoords
+        return #(GetEntityCoords(GetPlayerPed(src)) - vector3(spot.x, spot.y, spot.z)) <= 150.0
+    end
+
+    RegisterNetEvent('cdn-fuel:server:buyStation', function(location)
         local src = source
         local Player = QBCore.Functions.GetPlayer(src)
+        if not Player or not Config.GasStations[location] then return end
+        local citizenid = Player.PlayerData.citizenid
+        if Config.OneStationPerPerson and MySQL.scalar.await('SELECT 1 FROM fuel_stations WHERE owner = ? AND owned = 1', {citizenid}) then return end
+
+        -- Claimed before charging, so two buyers at once can never both pay for it.
+        local claimed = MySQL.update.await('UPDATE fuel_stations SET owned = 1, owner = ? WHERE `location` = ? AND owned = 0', {citizenid, location})
+        if claimed ~= 1 then
+            TriggerClientEvent('QBCore:Notify', src, Lang:t("station_already_owned"), 'error')
+            return
+        end
         local CostOfStation = Config.GasStations[location].cost + GlobalTax(Config.GasStations[location].cost)
-        if Player.Functions.RemoveMoney("bank", CostOfStation, Lang:t("station_purchased_location_payment_label")..Config.GasStations[location].label) then
-            MySQL.Async.execute('UPDATE fuel_stations SET owned = ? WHERE `location` = ?', {1, location})
-            MySQL.Async.execute('UPDATE fuel_stations SET owner = ? WHERE `location` = ?', {CitizenID, location})
+        if not Player.Functions.RemoveMoney("bank", CostOfStation, Lang:t("station_purchased_location_payment_label")..Config.GasStations[location].label) then
+            MySQL.update.await('UPDATE fuel_stations SET owned = 0, owner = 0 WHERE `location` = ?', {location})
+            TriggerClientEvent('QBCore:Notify', src, Lang:t("not_enough_money_in_bank"), 'error')
         end
     end)
 
     RegisterNetEvent('cdn-fuel:stations:server:sellstation', function(location)
         local src = source
         local Player = QBCore.Functions.GetPlayer(src)
+        if not Player or not Config.GasStations[location] then return end
         local GasStationCost = Config.GasStations[location].cost + GlobalTax(Config.GasStations[location].cost)
         local SalePrice = math.percent(Config.GasStationSellPercentage, GasStationCost)
-        if Player.Functions.AddMoney("bank", SalePrice, Lang:t("station_sold_location_payment_label")..Config.GasStations[location].label) then
-            MySQL.Async.execute('UPDATE fuel_stations SET owned = ? WHERE `location` = ?', {0, location})
-            MySQL.Async.execute('UPDATE fuel_stations SET owner = ? WHERE `location` = ?', {0, location})
+        local sold = MySQL.update.await('UPDATE fuel_stations SET owned = 0, owner = 0 WHERE `location` = ? AND owned = 1 AND owner = ?', {location, Player.PlayerData.citizenid})
+        if sold == 1 then
+            Player.Functions.AddMoney("bank", SalePrice, Lang:t("station_sold_location_payment_label")..Config.GasStations[location].label)
             TriggerClientEvent('QBCore:Notify', src, Lang:t("station_sold_success"), 'success')
-
         else
             TriggerClientEvent('QBCore:Notify', src, Lang:t("station_cannot_sell"), 'error')
         end
     end)
 
-    RegisterNetEvent('cdn-fuel:station:server:Withdraw', function(amount, location, StationBalance)
+    RegisterNetEvent('cdn-fuel:station:server:Withdraw', function(amount, location)
         local src = source
-        local Player = QBCore.Functions.GetPlayer(src)
-        local setamount = (StationBalance - amount)
-        if Config.FuelDebug then print("Attempting to withdraw $"..amount.." from Location #"..location.."'s Balance!") end
-        if amount > StationBalance then TriggerClientEvent('QBCore:Notify', src, Lang:t("station_withdraw_too_much"), 'success') return end
-        MySQL.Async.execute('UPDATE fuel_stations SET balance = ? WHERE `location` = ?', {setamount, location})
-        Player.Functions.AddMoney("bank", amount, Lang:t("station_withdraw_payment_label")..Config.GasStations[location].label)
+        amount = math.floor(tonumber(amount) or 0)
+        if not (amount >= 1) or not OwnsStation(src, location) then return end
+        -- The balance is checked and taken in the same query, so repeating the event cannot pay twice.
+        local taken = MySQL.update.await('UPDATE fuel_stations SET balance = balance - ? WHERE `location` = ? AND balance >= ?', {amount, location, amount})
+        if taken ~= 1 then
+            TriggerClientEvent('QBCore:Notify', src, Lang:t("station_withdraw_too_much"), 'error')
+            return
+        end
+        QBCore.Functions.GetPlayer(src).Functions.AddMoney("bank", amount, Lang:t("station_withdraw_payment_label")..Config.GasStations[location].label)
         TriggerClientEvent('QBCore:Notify', src, Lang:t("station_success_withdrew_1")..amount..Lang:t("station_success_withdrew_2"), 'success')
     end)
 
-    RegisterNetEvent('cdn-fuel:station:server:Deposit', function(amount, location, StationBalance)
+    RegisterNetEvent('cdn-fuel:station:server:Deposit', function(amount, location)
         local src = source
-        local Player = QBCore.Functions.GetPlayer(src)
-        local setamount = (StationBalance + amount)
-        if Config.FuelDebug then print("Attempting to deposit $"..amount.." to Location #"..location.."'s Balance!") end
-        if Player.Functions.RemoveMoney("bank", amount, Lang:t("station_deposit_payment_label")..Config.GasStations[location].label) then
-            MySQL.Async.execute('UPDATE fuel_stations SET balance = ? WHERE `location` = ?', {setamount, location})
+        amount = math.floor(tonumber(amount) or 0)
+        if not (amount >= 1) or not OwnsStation(src, location) then return end
+        if QBCore.Functions.GetPlayer(src).Functions.RemoveMoney("bank", amount, Lang:t("station_deposit_payment_label")..Config.GasStations[location].label) then
+            MySQL.update.await('UPDATE fuel_stations SET balance = balance + ? WHERE `location` = ?', {amount, location})
             TriggerClientEvent('QBCore:Notify', src, Lang:t("station_success_deposit_1")..amount..Lang:t("station_success_deposit_2"), 'success')
         else
-            TriggerClientEvent('QBCore:Notify', src, Lang:t("station_cannot_afford_deposit")..amount.."!", 'success')
+            TriggerClientEvent('QBCore:Notify', src, Lang:t("station_cannot_afford_deposit")..amount.."!", 'error')
         end
     end)
 
     RegisterNetEvent('cdn-fuel:stations:server:Shutoff', function(location)
         local src = source
-        if Config.FuelDebug then print("Toggling Emergency Shutoff Valves for Location #"..location) end
+        if not OwnsStation(src, location) then return end
         Config.GasStations[location].shutoff = not Config.GasStations[location].shutoff
-        Wait(5)
         TriggerClientEvent('QBCore:Notify', src, Lang:t("station_shutoff_success"), 'success')
-        if Config.FuelDebug then print('Successfully altered the shutoff valve state for location #'..location..'!') end
-        if Config.FuelDebug then print(Config.GasStations[location].shutoff) end
     end)
 
     RegisterNetEvent('cdn-fuel:station:server:updatefuelprice', function(fuelprice, location)
         local src = source
-        if Config.FuelDebug then print('Attempting to update Location #'..location.."'s Fuel Price to a new price: $"..fuelprice) end
-        MySQL.Async.execute('UPDATE fuel_stations SET fuelprice = ? WHERE `location` = ?', {fuelprice, location})
+        fuelprice = tonumber(fuelprice)
+        if not fuelprice or not (fuelprice >= Config.MinimumFuelPrice and fuelprice <= Config.MaxFuelPrice) then return end
+        if not OwnsStation(src, location) then return end
+        MySQL.update.await('UPDATE fuel_stations SET fuelprice = ? WHERE `location` = ?', {fuelprice, location})
         TriggerClientEvent('QBCore:Notify', src, Lang:t("station_fuel_price_success")..fuelprice..Lang:t("station_per_liter"), 'success')
     end)
 
-    RegisterNetEvent('cdn-fuel:station:server:updatereserves', function(reason, amount, currentlevel, location)
-        if reason == "remove" then
-            NewLevel = (currentlevel - amount)
-        elseif reason == "add" then
-            NewLevel = (currentlevel + amount)
-        else
-            if Config.FuelDebug then print("Reason is not a valid string! It should be 'add' or 'remove'!") end
-        end
-        if Config.FuelDebug then print('Attempting to '..reason..' '..amount..' to / from Location #'..location.."'s Reserves!") end
-        MySQL.Async.execute('UPDATE fuel_stations SET fuel = ? WHERE `location` = ?', {NewLevel, location})
-        if Config.FuelDebug then print('Successfully executed the previous SQL Update!') end
+    -- Fuel leaving the pump. A tank never takes more than 100.
+    RegisterNetEvent('cdn-fuel:station:server:updatereserves', function(reason, amount, _, location)
+        local src = source
+        amount = tonumber(amount)
+        if reason ~= "remove" or not amount or not (amount > 0 and amount <= 100) or not IsAtStation(src, location) then return end
+        MySQL.update.await('UPDATE fuel_stations SET fuel = GREATEST(fuel - ?, 0) WHERE `location` = ?', {amount, location})
     end)
 
-    RegisterNetEvent('cdn-fuel:station:server:updatebalance', function(reason, amount, StationBalance, location, FuelPrice)
-        if Config.FuelDebug then print("Amount: "..amount) end
-        local Price = (FuelPrice * tonumber(amount))
-        local StationGetAmount = math.floor(Config.StationFuelSalePercentage * Price)
-        if reason == "remove" then
-            NewBalance = (StationBalance - StationGetAmount)
-        elseif reason == "add" then
-            NewBalance = (StationBalance + StationGetAmount)
-        else
-            if Config.FuelDebug then print("Reason is not a valid string! It should be 'add' or 'remove'!") end
-        end
-        if Config.FuelDebug then print('Attempting to '..reason..' '..StationGetAmount..' to / from Location #'..location.."'s Balance!") end
-        MySQL.Async.execute('UPDATE fuel_stations SET balance = ? WHERE `location` = ?', {NewBalance, location})
-        if Config.FuelDebug then print('Successfully executed the previous SQL Update!') end
+    -- The station's share of a sale, never more than what this player was really charged at the pump.
+    RegisterNetEvent('cdn-fuel:station:server:updatebalance', function(reason, amount, _, location)
+        local src = source
+        amount = tonumber(amount)
+        if reason ~= "add" or not amount or not (amount > 0 and amount <= 100) or not IsAtStation(src, location) then return end
+        local price = MySQL.scalar.await('SELECT fuelprice FROM fuel_stations WHERE `location` = ?', {location})
+        local paid = FuelPaid[src] or 0
+        if not price or paid <= 0 then return end
+        FuelPaid[src] = nil
+        local share = math.min(math.floor(Config.StationFuelSalePercentage * price * amount), paid)
+        MySQL.update.await('UPDATE fuel_stations SET balance = balance + ? WHERE `location` = ?', {share, location})
     end)
-
 
     ---Puts the paid fuel in the station and closes the order.
     ---@param location number
@@ -160,18 +180,14 @@ if Config.PlayerOwnedGasStationsEnabled then -- This is so Player Owned Gas Stat
         local src = source
         local Player = QBCore.Functions.GetPlayer(src)
         amount = math.floor(tonumber(amount) or 0)
-        if not Player or not Config.GasStations[location] or not (amount >= 1) then return end
+        if not Player or not (amount >= 1) or not OwnsStation(src, location) then return end
 
-        local station = MySQL.Sync.fetchAll('SELECT owned, owner, fuel FROM fuel_stations WHERE `location` = ?', {location})[1]
-        if not station or station.owned ~= 1 or station.owner ~= Player.PlayerData.citizenid then
-            TriggerClientEvent('QBCore:Notify', src, Lang:t("station_not_owner"), 'error')
-            return
-        end
+        local fuel = MySQL.scalar.await('SELECT fuel FROM fuel_stations WHERE `location` = ?', {location})
         if FuelPickupSent[location] then
             TriggerClientEvent('QBCore:Notify', src, "Este posto já tem um pedido em andamento, conclua a entrega antes.", 'error', 10000)
             return
         end
-        if station.fuel + amount > Config.MaxFuelReserves then
+        if fuel + amount > Config.MaxFuelReserves then
             TriggerClientEvent('QBCore:Notify', src, Lang:t("station_reserves_over_max"), 'error')
             return
         end
@@ -185,7 +201,7 @@ if Config.PlayerOwnedGasStationsEnabled then -- This is so Player Owned Gas Stat
 
         FuelPickupSent[location] = { src = src, amountBought = amount }
         if Config.OwnersPickupFuel then
-            TriggerClientEvent('cdn-fuel:station:client:initiatefuelpickup', src, amount, station.fuel + amount, location)
+            TriggerClientEvent('cdn-fuel:station:client:initiatefuelpickup', src, amount, fuel + amount, location)
         else
             DeliverOrder(location)
         end
@@ -206,8 +222,7 @@ if Config.PlayerOwnedGasStationsEnabled then -- This is so Player Owned Gas Stat
         if not order or order.src ~= src then return end
 
         local Player = QBCore.Functions.GetPlayer(src)
-        local spot = Config.GasStations[location].pedcoords
-        if not Player or #(GetEntityCoords(GetPlayerPed(src)) - vector3(spot.x, spot.y, spot.z)) > 150.0 then return end
+        if not Player or not IsAtStation(src, location) then return end
 
         DeliverOrder(location)
         local pay = math.floor(order.amountBought * 0.5)
@@ -231,6 +246,7 @@ if Config.PlayerOwnedGasStationsEnabled then -- This is so Player Owned Gas Stat
 
     RegisterNetEvent('cdn-fuel:station:server:updatelocationname', function(newName, location)
         local src = source
+        if type(newName) ~= 'string' or #newName > 100 or not OwnsStation(src, location) then return end
         if Config.FuelDebug then print('Attempting to set name for Location #'..location..' to: '..newName) end
         MySQL.Async.execute('UPDATE fuel_stations SET label = ? WHERE `location` = ?', {newName, location})
         if Config.FuelDebug then print('Successfully executed the previous SQL Update!') end
